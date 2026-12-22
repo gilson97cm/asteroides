@@ -154,8 +154,9 @@ class Ship {
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
 
     const ROT   = 3.5;   // rad/s
-    const THRUST = 260;  // px/s²
-    const DRAG   = 0.987;
+    const boosted = hyperTimer > 0;
+    const THRUST = boosted ? HYPER_THRUST : 260;  // px/s²
+    const DRAG   = boosted ? HYPER_DRAG : 0.987;
 
     if (keys['ArrowLeft'])  this.angle -= ROT * dt;
     if (keys['ArrowRight']) this.angle += ROT * dt;
@@ -207,9 +208,9 @@ class Ship {
     if (this.thrusting && Math.random() > 0.35) {
       ctx.beginPath();
       ctx.moveTo(-8, -4);
-      ctx.lineTo(-8 - rand(6, 14), 0);
+      ctx.lineTo(-8 - (hyperTimer > 0 ? rand(18, 32) : rand(6, 14)), 0);
       ctx.lineTo(-8,  4);
-      ctx.strokeStyle = 'rgba(255, 130, 0, 0.85)';
+      ctx.strokeStyle = hyperTimer > 0 ? HYPER_COLOR : 'rgba(255, 130, 0, 0.85)';
       ctx.stroke();
     }
 
@@ -217,15 +218,23 @@ class Ship {
   }
 }
 
-// ── Power-up: disparo triple ──────────────────────────────────────────────────
+// ── Power-ups ─────────────────────────────────────────────────────────────────
 const TRIPLE_SHOT_DURATION = 5;     // segundos
 const TRIPLE_SHOT_SPREAD   = 0.22;  // rad entre balas del abanico (~12.5°)
-const POWERUP_COLOR = '#0ff';
+const TRIPLE_SHOT_COLOR    = '#0ff';
+
+// Hiperpropulsión: ~5x aceleración y ~2x velocidad máxima (a 60 fps).
+// El mayor rozamiento hace que la nave frene antes y se pueda esquivar con precisión.
+const HYPER_DURATION = 8;     // segundos
+const HYPER_THRUST   = 1200;  // px/s²
+const HYPER_DRAG     = 0.97;
+const HYPER_COLOR    = '#f0f';
 
 class PowerUp {
-  constructor(x, y) {
+  constructor(x, y, type) {
     this.x = x;
     this.y = y;
+    this.type = type;  // 'triple' | 'hyper'
     const angle = rand(0, Math.PI * 2);
     const SPEED = 30;
     this.vx = Math.cos(angle) * SPEED;
@@ -244,7 +253,7 @@ class PowerUp {
   draw() {
     ctx.save();
     ctx.translate(this.x, this.y);
-    ctx.strokeStyle = POWERUP_COLOR;
+    ctx.strokeStyle = this.type === 'hyper' ? HYPER_COLOR : TRIPLE_SHOT_COLOR;
     ctx.lineWidth   = 1.5;
 
     // Anillo pulsante
@@ -252,11 +261,20 @@ class PowerUp {
     ctx.arc(0, 0, this.radius + Math.sin(this.time * 5) * 2, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Icono: tres trazos en abanico
     ctx.beginPath();
-    for (const a of [-0.5, 0, 0.5]) {
-      ctx.moveTo(0, 6);
-      ctx.lineTo(Math.sin(a) * 13, 6 - Math.cos(a) * 13);
+    if (this.type === 'hyper') {
+      // Icono: doble flecha de avance
+      for (const x of [-6, 1]) {
+        ctx.moveTo(x, -6);
+        ctx.lineTo(x + 6, 0);
+        ctx.lineTo(x, 6);
+      }
+    } else {
+      // Icono: tres trazos en abanico
+      for (const a of [-0.5, 0, 0.5]) {
+        ctx.moveTo(0, 6);
+        ctx.lineTo(Math.sin(a) * 13, 6 - Math.cos(a) * 13);
+      }
     }
     ctx.stroke();
     ctx.restore();
@@ -298,7 +316,9 @@ class Particle {
 // ── Estado del juego ──────────────────────────────────────────────────────────
 let ship, bullets, asteroids, particles, powerUps;
 let tripleShotTimer;    // segundos restantes de disparo triple
-let killsUntilPowerUp;  // asteroides por destruir hasta que aparezca (una vez por nivel)
+let hyperTimer;         // segundos restantes de hiperpropulsión
+// Asteroides por destruir hasta que aparezca cada power-up (una vez por nivel)
+let killsUntilTriple, killsUntilHyper;
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'gameover'
 let deadTimer;
@@ -315,14 +335,21 @@ function spawnAsteroids(count) {
   }
 }
 
+function schedulePowerUps() {
+  // Siempre se alcanzan: el nivel 1 ya suma 28 asteroides
+  killsUntilTriple = randInt(3, 15);
+  killsUntilHyper  = randInt(3, 15);
+}
+
 function initGame() {
   ship          = new Ship();
   bullets   = [];
   asteroids = [];
   particles = [];
   powerUps  = [];
-  tripleShotTimer   = 0;
-  killsUntilPowerUp = randInt(3, 15);  // siempre se alcanza: el nivel 1 ya suma 28 asteroides
+  tripleShotTimer = 0;
+  hyperTimer      = 0;
+  schedulePowerUps();
   score  = 0;
   lives  = 3;
   level  = 1;
@@ -335,7 +362,7 @@ function nextLevel() {
   bullets   = [];
   particles = [];
   ship.reset();
-  killsUntilPowerUp = randInt(3, 15);
+  schedulePowerUps();
   spawnAsteroids(3 + level);
 }
 
@@ -347,6 +374,7 @@ function killShip() {
   explode(ship.x, ship.y, 14);
   ship.dead = true;
   tripleShotTimer = 0;
+  hyperTimer = 0;
   lives--;
   if (lives <= 0) {
     state = 'gameover';
@@ -376,6 +404,7 @@ function update(dt) {
   }
 
   if (tripleShotTimer > 0) tripleShotTimer -= dt;
+  if (hyperTimer      > 0) hyperTimer      -= dt;
 
   // Disparar
   if (pressed('Space')) {
@@ -401,7 +430,8 @@ function update(dt) {
         score += POINTS[a.size];
         explode(a.x, a.y, a.size * 5);
         newAsteroids.push(...a.split());
-        if (--killsUntilPowerUp === 0) powerUps.push(new PowerUp(a.x, a.y));
+        if (--killsUntilTriple === 0) powerUps.push(new PowerUp(a.x, a.y, 'triple'));
+        if (--killsUntilHyper  === 0) powerUps.push(new PowerUp(a.x, a.y, 'hyper'));
       }
     }
   }
@@ -412,7 +442,8 @@ function update(dt) {
   for (const p of powerUps) {
     if (dist(ship, p) < ship.radius + p.radius) {
       p.dead = true;
-      tripleShotTimer = TRIPLE_SHOT_DURATION;
+      if (p.type === 'hyper') hyperTimer = HYPER_DURATION;
+      else tripleShotTimer = TRIPLE_SHOT_DURATION;
     }
   }
   powerUps = powerUps.filter(p => !p.dead);
@@ -462,10 +493,17 @@ function drawHUD() {
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
 
+  // Efectos activos, uno por línea
+  ctx.textAlign = 'left';
+  let y = 48;
   if (tripleShotTimer > 0) {
-    ctx.textAlign = 'left';
-    ctx.fillStyle = POWERUP_COLOR;
-    ctx.fillText(`DISPARO TRIPLE  ${Math.ceil(tripleShotTimer)}s`, 14, 48);
+    ctx.fillStyle = TRIPLE_SHOT_COLOR;
+    ctx.fillText(`DISPARO TRIPLE  ${Math.ceil(tripleShotTimer)}s`, 14, y);
+    y += 22;
+  }
+  if (hyperTimer > 0) {
+    ctx.fillStyle = HYPER_COLOR;
+    ctx.fillText(`HIPERPROPULSIÓN  ${Math.ceil(hyperTimer)}s`, 14, y);
   }
 }
 
