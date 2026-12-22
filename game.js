@@ -9,7 +9,14 @@ const H = 600;
 const keys = {};
 const justPressed = {};
 
+window.addEventListener('keydown', e => {
+  // Evita que flechas y espacio desplacen la página
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (!keys[e.code]) justPressed[e.code] = true;  // ignora la autorrepetición
+  keys[e.code] = true;
+});
 
+window.addEventListener('keyup', e => { keys[e.code] = false; });
 
 function pressed(code) {
   const val = justPressed[code];
